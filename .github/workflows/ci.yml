@@ -1,0 +1,54 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 6 * * *" # nightly: a fresh batch of simulation seeds
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - run: ruff check src tests
+      - run: ruff format --check src tests
+      - run: mypy
+      - run: pytest -q
+
+  simulate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      # Push/PR: a fixed seed range so failures reproduce exactly.
+      # Nightly: a seed range that moves with the date, to keep exploring.
+      - name: simulate
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            START=$(( $(date +%s) / 86400 * 1000 ))
+          else
+            START=0
+          fi
+          python -m quorumkv.cli sim --seeds 500 --start "$START"
+
+  cluster:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: python scripts/local_cluster.py --bench
